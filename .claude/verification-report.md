@@ -136,3 +136,51 @@ docker compose logs --tail=80 productflow-backend productflow-worker productflow
 `docker compose ps`：backend、web、postgres、redis healthy，worker running。
 `GET http://127.0.0.1:29281/api/healthz`：`{"status":"ok"}`。
 容器内分类烟测：503 provider 原文输出为“当前账号的模型服务暂时不可用，可能是 API Key 权限、额度或供应商网关异常。请检查 API Key 权限、分组、余额和模型权限，或稍后重试”。
+
+## 验证报告：Railway 部署
+
+时间戳：2026-05-28 10:08:42
+
+### 审查清单
+
+需求字段完整性：目标为在 Railway 上部署 ProductFlow；范围包含 Dockerfile、启动参数、Railway 配置、变量示例与部署说明；交付物为根 Dockerfile、启动脚本、nginx 模板、`railway.toml`、变量示例和文档。
+
+覆盖原始意图：已覆盖 Railway 注入 `PORT`、容器启动、前端静态服务、后端 API、worker、迁移、PostgreSQL/Redis 变量、持久化 storage。
+
+交付物映射：代码与配置为 `Dockerfile`、`backend/Dockerfile`、`scripts/railway_start.sh`、`web/nginx.railway.conf.template`、`railway.toml`、`railway/variables.example.env`；文档为 `docs/RAILWAY.md`；审计记录为 `.claude/context-summary-railway-deploy.md`、`.claude/operations-log.md`、`.claude/verification-report.md`。
+
+依赖与风险评估：依赖 Railway PostgreSQL、Redis 和 Volume；主要风险是单容器内 API 与 worker 共享资源，服务副本数应保持 1，横向扩容前需要替换共享对象存储方案。
+
+审查结论已留痕：通过，记录时间戳为 2026-05-28 10:08:42。
+
+### 本地验证
+
+已通过：
+
+```powershell
+docker run --rm -v "${PWD}:/workspace" -w /workspace bash:5 bash -n scripts/railway_start.sh
+python -c "import pathlib, tomllib; tomllib.loads(pathlib.Path('railway.toml').read_text(encoding='utf-8'))"
+git diff --check
+pnpm --dir web build
+docker build -t productflow-railway:validation .
+```
+
+已通过容器烟雾测试：`GET http://127.0.0.1:18080/api/healthz` 返回 `{"status":"ok"}`。
+
+未通过：
+
+```powershell
+uv run --directory backend ruff check .
+```
+
+失败原因：既有 Python 文件存在 Ruff 问题，包括 `E501` 行宽、`I001` 导入排序、`F401` 未使用导入、`UP012` 不必要的 UTF-8 encode 参数。本次部署改动没有修改这些 Python 文件。
+
+### 评分
+
+技术维度评分：92/100。Railway 单容器部署路径已构建通过并完成本地健康检查；剩余扣分来自后端全量 Ruff 当前不绿。
+
+战略维度评分：94/100。方案贴合现有本地 storage 架构，避免拆服务造成文件不一致；明确限制服务副本数为 1。
+
+综合评分：93/100。
+
+建议：通过。

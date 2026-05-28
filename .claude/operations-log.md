@@ -101,3 +101,74 @@ SESSION_SECRET=local-session-secret
 
 # 4. 未重复造轮子的证明
 检查了 `application/image_generation_failures.py`、`application/product_workflow/image_generation.py`、`application/product_workflow/run_state.py`，确认已有图片失败分类但缺少文案 provider 分类；本次只补文本场景映射。
+
+## 编码前检查 - Railway 部署
+
+时间：2026-05-28 09:54:20
+
+### 工具链记录
+
+- `sequential-thinking`、`shrimp-task-manager`、`desktop-commander`、`context7`、`github.search_code` 在当前会话工具集中不可用，已用本地 PowerShell、`rg`、项目 Trellis 规范与官方 Railway 文档检索替代，并记录该偏差。
+- 已执行 Trellis 上下文读取；开发者身份未初始化，脚本提示 `python3 ./.trellis/scripts/init_developer.py <name>`，本次按用户直接部署请求继续。
+
+### 上下文检索
+
+- 文件名搜索：找到 `backend/Dockerfile`、`web/Dockerfile`、`docker-compose.yml`、`.env.example`、`web/nginx.conf`、`justfile`。
+- 内容搜索：搜索了 `APP_PORT`、`PORT`、`DATABASE_URL`、`REDIS_URL`、`healthz`、`uvicorn`、`dramatiq`、`nginx`、`STORAGE_ROOT`。
+- 相似实现：已分析 `backend/Dockerfile`、`web/Dockerfile`/`web/nginx.conf`、`docker-compose.yml`、`backend/src/productflow_backend/config.py`。
+- 测试模式：已确认后端使用 pytest/Ruff，前端使用 `pnpm build` 内含 TypeScript 检查，Docker/Compose 变更需运行配置或构建验证。
+
+### 编码前检查
+
+- 已查阅上下文摘要文件：`.claude/context-summary-railway-deploy.md`。
+- 将使用以下可复用组件：
+  - `backend/Dockerfile`：复用 Python 运行时依赖安装方式。
+  - `web/Dockerfile`：复用 Vite 静态构建方式。
+  - `web/nginx.conf`：复用 SPA fallback、健康检查和 `/api/*` 代理结构。
+  - `docker-compose.yml`：复用 Alembic 迁移与 Dramatiq worker 启动命令。
+- 将遵循命名约定：部署脚本使用 `railway_start.sh`，配置文件使用 Railway 约定 `railway.toml`。
+- 将遵循代码风格：Dockerfile 多阶段构建，shell 脚本简洁退出，文档使用简体中文。
+- 确认不重复造轮子：已检查现有 Compose 与前后端 Dockerfile，现有路径面向单机 Compose，不覆盖 Railway 单容器入口。
+
+## 编码后声明 - Railway 部署
+
+时间：2026-05-28 10:08:42
+
+### 1. 复用了以下既有组件
+
+`backend/Dockerfile`：复用后端安装方式，并把默认启动端口改为 `PORT` 回退 `29280`。
+
+`web/Dockerfile` / `web/nginx.conf`：复用 Vite build 与 nginx 静态站点加 `/api/*` 代理模式，新增 Railway 专用 nginx 模板。
+
+`docker-compose.yml`：复用 `alembic upgrade head`、`uvicorn` 和 `dramatiq` 启动命令，合并到 Railway 单容器启动脚本。
+
+### 2. 遵循了以下项目约定
+
+命名约定：新增 `scripts/railway_start.sh`、`web/nginx.railway.conf.template`、`railway.toml`。
+
+代码风格：Dockerfile 采用多阶段构建；部署脚本使用明确的环境变量默认值、失败进程监控和信号转发。
+
+文件组织：Railway 入口放在根目录，文档放在 `docs/RAILWAY.md`，变量示例放在 `railway/variables.example.env`。
+
+### 3. 对比了以下相似实现
+
+`backend/Dockerfile`：Railway 根 Dockerfile 沿用 Python 安装路径，但增加 nginx、前端静态产物和启动脚本。
+
+`web/nginx.conf`：Railway 模板沿用 `/api/healthz` 与 `/api/*` 代理结构，但代理到 `127.0.0.1:${APP_PORT}`。
+
+`docker-compose.yml`：Compose 保持多服务部署；Railway 使用单容器共享 storage，避免 API 与 worker 文件路径分裂。
+
+### 4. 未重复造轮子的证明
+
+已检查现有 Dockerfile、Compose、nginx 和配置加载逻辑。仓库没有 Railway 专用入口；新增内容只负责平台适配，没有替换业务实现。
+
+### 5. 验证记录
+
+- `docker run --rm -v "${PWD}:/workspace" -w /workspace bash:5 bash -n scripts/railway_start.sh`：通过。
+- `python -c "import pathlib, tomllib; tomllib.loads(pathlib.Path('railway.toml').read_text(encoding='utf-8'))"`：通过。
+- `git diff --check`：通过，仅提示 Windows 工作区 LF/CRLF 转换警告。
+- `pnpm --dir web build`：通过。
+- `docker build -t productflow-railway:validation .`：通过。
+- Railway 镜像本地烟雾测试：用 SQLite、跳过 worker 启动容器，访问 `http://127.0.0.1:18080/api/healthz` 返回 `{"status":"ok"}`。
+- `uv run --directory backend ruff check .`：失败。失败点均在既有 Python 文件的行宽、导入排序、未使用导入和 `encode("utf-8")` 规则上，本次部署改动未触碰这些 Python 文件。
+- `uv run --directory backend ruff check .` 因已有暂存的 `backend/pyproject.toml` 新增 `psycopg2-binary`，同步更新了 `backend/uv.lock`。
